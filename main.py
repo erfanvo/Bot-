@@ -2104,131 +2104,147 @@ def build_inline_coupon_list_html(records: list, mode: str = "with_coupons", lim
 def kb_snapp_admin() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("🎟 چک کوپن لیست/فایل", callback_data="snapp_batch_vouchers_prompt"),
-            InlineKeyboardButton("🏆 چک کلاب لیست/فایل", callback_data="snapp_batch_club_prompt"),
+            InlineKeyboardButton("🎟 چکر کوپن‌ها", callback_data="snapp_menu_vouchers"),
+            InlineKeyboardButton("🏆 چکر امتیاز کلاب", callback_data="snapp_menu_club"),
         ],
         [
-            InlineKeyboardButton("🎁 مرکز چکر تخفیف و امتیاز دیتابیس", callback_data="snapp_rewards_menu"),
+            InlineKeyboardButton("📂 دیتابیس و خروجی‌ها", callback_data="snapp_menu_database"),
             InlineKeyboardButton("🛡 تنظیمات پروکسی", callback_data="snapp_proxy_menu"),
         ],
         [
-            InlineKeyboardButton("📊 آمار و وضعیت دیتابیس", callback_data="snapp_stats"),
-            InlineKeyboardButton("👥 مدیریت سهمیه دوستان", callback_data="snapp_partners"),
+            InlineKeyboardButton("👥 سهمیه دوستان", callback_data="snapp_partners"),
+            InlineKeyboardButton("📊 آمار کلی", callback_data="snapp_stats"),
         ],
         [
-            InlineKeyboardButton("📋 لیست لایسنس و شماره‌ها", callback_data="snapp_list_inline"),
-            InlineKeyboardButton("📄 گزارش لایسنس + شماره (TXT)", callback_data="snapp_export_pairs"),
-        ],
-        [
-            InlineKeyboardButton("📊 خروجی اکسل کامل (CSV)", callback_data="snapp_export_csv"),
-            InlineKeyboardButton("📦 بکاپ کامل (JSON)", callback_data="snapp_export_json"),
-        ],
-        [
-            InlineKeyboardButton("🔑 فقط لایسنس‌ها", callback_data="snapp_export_keys"),
-            InlineKeyboardButton("📱 فقط شماره‌ها", callback_data="snapp_export_phones"),
-        ],
-        [
-            InlineKeyboardButton("🔍 راهنمای دستورات", callback_data="snapp_help"),
-            InlineKeyboardButton("🗑 پاک‌سازی دیتابیس", callback_data="snapp_clear_confirm"),
+            InlineKeyboardButton("📜 لاگ درخواست‌ها", callback_data="snapp_view_logs"),
+            InlineKeyboardButton("❓ راهنما", callback_data="snapp_help"),
         ],
     ])
 
 
-def kb_rewards_submenu(scope: str = "db") -> InlineKeyboardMarkup:
-    """
-    scope:
-    - db: خروجی از کل دیتابیس
-    - batch: خروجی از آخرین لیست/فایل ارسالی کاربر
-    """
+def kb_vouchers_menu(scope: str = "db") -> InlineKeyboardMarkup:
     prefix = "snapp_out_batch_" if scope == "batch" else "snapp_out_db_"
     rows = []
     if scope == "db":
         rows.append([
-            InlineKeyboardButton("🎟 اسکن سریع کوپن دیتابیس", callback_data="snapp_scan_all_vouchers"),
-            InlineKeyboardButton("🏆 اسکن سریع کلاب دیتابیس", callback_data="snapp_scan_all_club"),
-        ])
-        rows.append([
-            InlineKeyboardButton("🎟 چک کوپن لیست/فایل", callback_data="snapp_batch_vouchers_prompt"),
-            InlineKeyboardButton("🏆 چک کلاب لیست/فایل", callback_data="snapp_batch_club_prompt"),
+            InlineKeyboardButton("⚡ اسکن کل دیتابیس", callback_data="snapp_scan_all_vouchers"),
+            InlineKeyboardButton("📋 چک لیست / فایل", callback_data="snapp_batch_vouchers_prompt"),
         ])
     else:
         rows.append([
-            InlineKeyboardButton("🔄 بررسی مجدد کوپن", callback_data="snapp_batch_rescan_vouchers"),
-            InlineKeyboardButton("🏆 بررسی کلاب همین لیست", callback_data="snapp_batch_rescan_club"),
-        ])
-        rows.append([
-            InlineKeyboardButton("🎟 لیست/فایل کوپن جدید", callback_data="snapp_batch_vouchers_prompt"),
-            InlineKeyboardButton("🏆 لیست/فایل کلاب جدید", callback_data="snapp_batch_club_prompt"),
+            InlineKeyboardButton("🔄 اسکن مجدد لیست", callback_data="snapp_batch_rescan_vouchers"),
+            InlineKeyboardButton("📋 ارسال لیست جدید", callback_data="snapp_batch_vouchers_prompt"),
         ])
 
     rows.extend([
         [
-            InlineKeyboardButton("👁 نمایش دارای کوپن", callback_data=f"{prefix}inline_with_coupons"),
+            InlineKeyboardButton("👁 نمایش کوپن‌دارها", callback_data=f"{prefix}inline_with_coupons"),
             InlineKeyboardButton("🚕 نمایش تخفیف سفر", callback_data=f"{prefix}inline_cab"),
         ],
         [
-            InlineKeyboardButton("📄 گزارش کامل (TXT)", callback_data=f"{prefix}txt_all"),
-            InlineKeyboardButton("🎯 فقط دارای تخفیف (TXT)", callback_data=f"{prefix}txt_with_coupons"),
+            InlineKeyboardButton("📄 فایل کوپن‌دارها", callback_data=f"{prefix}txt_with_coupons"),
+            InlineKeyboardButton("🚕 فایل تخفیف سفر", callback_data=f"{prefix}txt_cab"),
         ],
         [
-            InlineKeyboardButton("🚕 فقط تخفیف سفر (TXT)", callback_data=f"{prefix}txt_cab"),
-            InlineKeyboardButton("🍔 غذا و فروشگاه (TXT)", callback_data=f"{prefix}txt_food_shop"),
+            InlineKeyboardButton("🔑 کلیدهای کوپن‌دار", callback_data=f"{prefix}keys_with_coupons"),
+            InlineKeyboardButton("🔑 کلیدهای سفر", callback_data=f"{prefix}keys_cab"),
         ],
         [
-            InlineKeyboardButton("🏆 امتیازدارهای کلاب (TXT)", callback_data=f"{prefix}txt_club_points"),
-            InlineKeyboardButton("🔑 کلیدهای امتیازدار کلاب", callback_data=f"{prefix}keys_club_points"),
-        ],
-        [
-            InlineKeyboardButton("🔑 کلیدهای دارای تخفیف", callback_data=f"{prefix}keys_with_coupons"),
-            InlineKeyboardButton("🔑 کلیدهای تخفیف سفر", callback_data=f"{prefix}keys_cab"),
-        ],
-        [
-            InlineKeyboardButton("📊 خروجی اکسل (CSV)", callback_data=f"{prefix}csv_all"),
-            InlineKeyboardButton("📦 خروجی JSON", callback_data=f"{prefix}json_all"),
-        ],
-        [
-            InlineKeyboardButton("📜 لاگ درخواست‌ها", callback_data="snapp_view_logs"),
-            InlineKeyboardButton("🛡 پروکسی", callback_data="snapp_proxy_menu"),
+            InlineKeyboardButton("📊 اکسل (CSV)", callback_data=f"{prefix}csv_all"),
             InlineKeyboardButton("🔙 پنل اصلی", callback_data="snapp_home"),
         ],
     ])
     return InlineKeyboardMarkup(rows)
 
 
+def kb_club_menu(scope: str = "db") -> InlineKeyboardMarkup:
+    prefix = "snapp_out_batch_" if scope == "batch" else "snapp_out_db_"
+    rows = []
+    if scope == "db":
+        rows.append([
+            InlineKeyboardButton("⚡ اسکن کل دیتابیس", callback_data="snapp_scan_all_club"),
+            InlineKeyboardButton("📋 چک لیست / فایل", callback_data="snapp_batch_club_prompt"),
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton("🔄 اسکن مجدد لیست", callback_data="snapp_batch_rescan_club"),
+            InlineKeyboardButton("📋 ارسال لیست جدید", callback_data="snapp_batch_club_prompt"),
+        ])
+
+    rows.extend([
+        [
+            InlineKeyboardButton("📄 گزارش امتیازدارها (TXT)", callback_data=f"{prefix}txt_club_points"),
+            InlineKeyboardButton("🔑 کلیدهای امتیازدار", callback_data=f"{prefix}keys_club_points"),
+        ],
+        [
+            InlineKeyboardButton("📊 اکسل (CSV)", callback_data=f"{prefix}csv_all"),
+            InlineKeyboardButton("📦 فایل JSON", callback_data=f"{prefix}json_all"),
+        ],
+        [
+            InlineKeyboardButton("📜 لاگ درخواست‌ها", callback_data="snapp_view_logs"),
+            InlineKeyboardButton("🔙 پنل اصلی", callback_data="snapp_home"),
+        ],
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+def kb_database_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("📋 لیست لایسنس و شماره", callback_data="snapp_list_inline"),
+            InlineKeyboardButton("📄 گزارش متنی (TXT)", callback_data="snapp_export_pairs"),
+        ],
+        [
+            InlineKeyboardButton("🔑 فقط کلیدها", callback_data="snapp_export_keys"),
+            InlineKeyboardButton("📱 فقط شماره‌ها", callback_data="snapp_export_phones"),
+        ],
+        [
+            InlineKeyboardButton("📊 اکسل (CSV)", callback_data="snapp_export_csv"),
+            InlineKeyboardButton("📦 بکاپ (JSON)", callback_data="snapp_export_json"),
+        ],
+        [
+            InlineKeyboardButton("🗑 پاک‌سازی دیتابیس", callback_data="snapp_clear_confirm"),
+            InlineKeyboardButton("🔙 پنل اصلی", callback_data="snapp_home"),
+        ],
+    ])
+
+
+def kb_rewards_submenu(scope: str = "db", check_mode: str = "vouchers") -> InlineKeyboardMarkup:
+    if check_mode == "club":
+        return kb_club_menu(scope=scope)
+    return kb_vouchers_menu(scope=scope)
+
+
 def kb_proxy_menu(cfg: dict) -> InlineKeyboardMarkup:
-    toggle_txt = "🔴 خاموش کردن پروکسی" if cfg.get("enabled") else "🟢 روشن کردن پروکسی"
-    fb_txt = "Fallback مستقیم: روشن" if cfg.get("fallback_direct") else "Fallback مستقیم: خاموش"
+    toggle_txt = "🔴 خاموش کردن" if cfg.get("enabled") else "🟢 روشن کردن"
+    fb_txt = "Fallback: روشن" if cfg.get("fallback_direct") else "Fallback: خاموش"
     mode = cfg.get("mode", "off")
-    mode_single_txt = "✅ حالت تک‌پروکسی" if mode == "single" else "حالت تک‌پروکسی"
-    mode_rotate_txt = "✅ حالت چرخشی" if mode == "rotate" else "حالت چرخشی"
+    mode_single_txt = "✅ تک‌پروکسی" if mode == "single" else "تک‌پروکسی"
+    mode_rotate_txt = "✅ چرخشی" if mode == "rotate" else "چرخشی"
 
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(toggle_txt, callback_data="snapp_proxy_toggle"),
-            InlineKeyboardButton("🧪 تست اتصال به اسنپ", callback_data="snapp_proxy_test"),
+            InlineKeyboardButton("🧪 تست اتصال", callback_data="snapp_proxy_test"),
         ],
         [
             InlineKeyboardButton(mode_single_txt, callback_data="snapp_proxy_mode_single"),
             InlineKeyboardButton(mode_rotate_txt, callback_data="snapp_proxy_mode_rotate"),
         ],
         [
-            InlineKeyboardButton("➕ جایگزینی لیست پروکسی", callback_data="snapp_proxy_set_prompt"),
-            InlineKeyboardButton("📥 افزودن پروکسی جدید", callback_data="snapp_proxy_add_prompt"),
+            InlineKeyboardButton("➕ جایگزینی لیست", callback_data="snapp_proxy_set_prompt"),
+            InlineKeyboardButton("📥 افزودن پروکسی", callback_data="snapp_proxy_add_prompt"),
+        ],
+        [
+            InlineKeyboardButton("⏱ -1s", callback_data="snapp_proxy_timeout_down"),
+            InlineKeyboardButton("⏱ +1s", callback_data="snapp_proxy_timeout_up"),
+            InlineKeyboardButton("⚡ -5", callback_data="snapp_proxy_conc_down"),
+            InlineKeyboardButton("⚡ +5", callback_data="snapp_proxy_conc_up"),
         ],
         [
             InlineKeyboardButton(fb_txt, callback_data="snapp_proxy_toggle_fallback"),
-            InlineKeyboardButton("🗑 پاک‌سازی لیست پروکسی", callback_data="snapp_proxy_clear"),
-        ],
-        [
-            InlineKeyboardButton("⏱ تایم‌اوت -1s", callback_data="snapp_proxy_timeout_down"),
-            InlineKeyboardButton("⏱ تایم‌اوت +1s", callback_data="snapp_proxy_timeout_up"),
-        ],
-        [
-            InlineKeyboardButton("⚡ همزمانی -5", callback_data="snapp_proxy_conc_down"),
-            InlineKeyboardButton("⚡ همزمانی +5", callback_data="snapp_proxy_conc_up"),
-        ],
-        [
-            InlineKeyboardButton("🔙 بازگشت به پنل مدیریت", callback_data="snapp_home"),
+            InlineKeyboardButton("🗑 پاک‌سازی", callback_data="snapp_proxy_clear"),
+            InlineKeyboardButton("🔙 پنل اصلی", callback_data="snapp_home"),
         ],
     ])
 
@@ -2321,7 +2337,7 @@ async def send_output_file(message, records: list, action_key: str, scope: str =
     if action_key.startswith("inline_"):
         mode = action_key.replace("inline_", "", 1)
         html_txt = build_inline_coupon_list_html(records, mode=mode, limit=18)
-        await safe_reply_html(message, html_txt, reply_markup=kb_rewards_submenu(scope=scope))
+        await safe_reply_html(message, html_txt, reply_markup=kb_rewards_submenu(scope=scope, check_mode=("club" if "club" in action_key else "vouchers")))
         return
 
     if action_key.startswith("txt_"):
@@ -2466,11 +2482,11 @@ async def execute_batch_check(message, user_id: int, raw_text: str, check_mode: 
             try:
                 await progress_msg.edit_text(
                     truncate_tg(summary_html),
-                    reply_markup=kb_rewards_submenu(scope="batch"),
+                    reply_markup=kb_rewards_submenu(scope="batch", check_mode=check_mode),
                     parse_mode="HTML",
                 )
             except Exception:
-                await safe_reply_html(message, summary_html, reply_markup=kb_rewards_submenu(scope="batch"))
+                await safe_reply_html(message, summary_html, reply_markup=kb_rewards_submenu(scope="batch", check_mode=check_mode))
             try:
                 log_txt = build_scan_logs_txt(updated, title=title, not_found=not_found)
                 log_doc = io.BytesIO(log_txt.encode("utf-8"))
@@ -2550,11 +2566,11 @@ async def start_background_db_scan(message, user_id: int, records: list, check_m
             try:
                 await progress_msg.edit_text(
                     truncate_tg(summary),
-                    reply_markup=kb_rewards_submenu(scope="db"),
+                    reply_markup=kb_rewards_submenu(scope="db", check_mode=check_mode),
                     parse_mode="HTML",
                 )
             except Exception:
-                await safe_reply_html(message, summary, reply_markup=kb_rewards_submenu(scope="db"))
+                await safe_reply_html(message, summary, reply_markup=kb_rewards_submenu(scope="db", check_mode=check_mode))
             try:
                 log_txt = build_scan_logs_txt(updated, title=title)
                 log_doc = io.BytesIO(log_txt.encode("utf-8"))
@@ -3222,10 +3238,36 @@ async def snapp_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send_output_file(query.message, records, action_key, scope="db")
         return
 
-    if data_cb == "snapp_rewards_menu":
+    if data_cb in ("snapp_rewards_menu", "snapp_menu_vouchers"):
         await query.answer()
-        summary = build_summary_html(records, "مرکز بررسی امتیازات، کیف‌پول و کوپن‌های تخفیف اسنپ")
-        await safe_edit_html(query, summary, reply_markup=kb_rewards_submenu(scope="db"))
+        summary = build_summary_html(records, "🎟 چکر کوپن‌های تخفیف اسنپ")
+        await safe_edit_html(query, summary, reply_markup=kb_vouchers_menu(scope="db"))
+        return
+
+    if data_cb == "snapp_menu_club":
+        await query.answer()
+        with_pts = sum(1 for r in records if safe_int((r.get("rewards") or {}).get("club_points"), 0) > 0)
+        total_pts = sum(safe_int((r.get("rewards") or {}).get("club_points"), 0) for r in records)
+        club_msg = (
+            "🏆 <b>چکر امتیاز کلاب اسنپ</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"📦 کل اکانت‌های دیتابیس: <code>{len(records)}</code>\n"
+            f"⭐ اکانت‌های دارای امتیاز: <code>{with_pts}</code>\n"
+            f"💎 مجموع امتیاز ثبت‌شده: <code>{total_pts:,}</code>\n\n"
+            "⬇️ عملیات مورد نظر را انتخاب کنید:"
+        )
+        await safe_edit_html(query, club_msg, reply_markup=kb_club_menu(scope="db"))
+        return
+
+    if data_cb == "snapp_menu_database":
+        await query.answer()
+        db_msg = (
+            "📂 <b>مدیریت دیتابیس و خروجی‌ها</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"📦 تعداد کل لایسنس‌های ذخیره‌شده: <code>{len(records)}</code>\n\n"
+            "⬇️ فرمت خروجی یا عملیات مورد نظر را انتخاب کنید:"
+        )
+        await safe_edit_html(query, db_msg, reply_markup=kb_database_menu())
         return
 
     if data_cb in ("snapp_scan_all_rewards", "snapp_scan_all_vouchers", "snapp_scan_all_club"):
