@@ -4,7 +4,6 @@ import base64
 import csv
 import html
 import io
-import itertools
 import json
 import logging
 import os
@@ -71,13 +70,10 @@ SNAPP_UNSEEN_VOUCHERS_URL = "https://app.snapp.taxi/api/v1/promotion-center/unse
 SNAPP_VOUCHER_LIST_URL = "https://app.snapp.taxi/api/v1/promotion-center/list"
 SNAPP_HOMEPAGE_URL = "https://app.snapp.taxi/api/superapp/homepage/personalized/v2/content"
 
-HTTP_EXECUTOR = ThreadPoolExecutor(max_workers=20)
-_proxy_cycle_lock = threading_lock = None
-try:
-    import threading
-    _proxy_cycle_lock = threading.Lock()
-except Exception:
-    _proxy_cycle_lock = None
+HTTP_EXECUTOR = ThreadPoolExecutor(max_workers=40)
+ACTIVE_SCANS = {}  # user_id -> {'cancel': asyncio.Event, 'task': asyncio.Task, 'started_at': float}
+import threading
+_proxy_cycle_lock = threading.Lock()
 
 _proxy_rr_index = 0
 
@@ -260,8 +256,8 @@ def get_proxy_config() -> dict:
         if isinstance(saved, dict):
             cfg.update(saved)
             cfg["proxies"] = [p for p in (cfg.get("proxies") or []) if isinstance(p, str) and p.strip()]
-            cfg["timeout"] = max(4, min(60, safe_int(cfg.get("timeout"), 12)))
-            cfg["concurrency"] = max(1, min(20, safe_int(cfg.get("concurrency"), 5)))
+            cfg["timeout"] = max(3, min(60, safe_int(cfg.get("timeout"), 10)))
+            cfg["concurrency"] = max(1, min(30, safe_int(cfg.get("concurrency"), 10)))
             if cfg.get("mode") not in ("off", "single", "rotate"):
                 cfg["mode"] = "single" if cfg["proxies"] else "off"
             if not cfg["proxies"]:
@@ -273,8 +269,8 @@ def get_proxy_config() -> dict:
 
 
 def save_proxy_config(cfg: dict) -> dict:
-    cfg["timeout"] = max(4, min(60, safe_int(cfg.get("timeout"), 12)))
-    cfg["concurrency"] = max(1, min(20, safe_int(cfg.get("concurrency"), 5)))
+    cfg["timeout"] = max(3, min(60, safe_int(cfg.get("timeout"), 10)))
+    cfg["concurrency"] = max(1, min(30, safe_int(cfg.get("concurrency"), 10)))
     cfg["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if not cfg.get("proxies"):
         cfg["enabled"] = False
@@ -554,11 +550,11 @@ def _http_json_request(
     method: str = "GET",
     headers: dict = None,
     body_dict: dict = None,
-    timeout: int = 12,
+    timeout: int = 10,
     proxy_url: str = "",
 ):
     """
-    ارسال درخواست HTTP/HTTPS با پشتیبانی از پروکسی (HTTP/HTTPS با احراز هویت و SOCKS5 در صورت نصب بودن httpx/socksio).
+    ارسال درخواست HTTP/HTTPS با پشتیبانی کامل از پروکسی‌های احراز هویت‌دار (HTTP/HTTPS/SOCKS5).
     خروجی: (status_code, json_dict, error_str)
     """
     req_headers = {
@@ -572,51 +568,49 @@ def _http_json_request(
     if headers:
         req_headers.update(headers)
 
-    data_bytes = None
     if body_dict is not None:
-        data_bytes = json.dumps(body_dict).encode("utf-8")
         req_headers.setdefault("Content-Type", "application/json")
 
-    # اگر پروکسی SOCKS است، از httpx استفاده می‌کنیم
-    if proxy_url and proxy_url.lower().startswith("socks"):
-        try:
-            import httpx
-            client_kwargs = {"timeout": timeout, "verify": False}
+    # اولویت با httpx (همراه python-telegram-bot نصب است و CONNECT پروکسی با یوزر/پسورد را دقیق انجام می‌دهد)
+    try:
+        import httpx
+
+        t_obj = httpx.Timeout(timeout, connect=min(timeout, 8.0))
+        client_kwargs = {"timeout": t_obj, "verify": False, "follow_redirects": True}
+        if proxy_url:
             try:
                 client = httpx.Client(proxy=proxy_url, **client_kwargs)
             except TypeError:
                 client = httpx.Client(proxies=proxy_url, **client_kwargs)
-            with client:
-                if method.upper() == "POST":
-                    resp = client.post(url, headers=req_headers, json=body_dict)
-                else:
-                    resp = client.get(url, headers=req_headers)
-                try:
-                    return resp.status_code, resp.json(), ""
-                except Exception:
-                    return resp.status_code, {}, ""
-        except Exception as e:
-            return 0, {}, f"خطای پروکسی SOCKS: {e}"
+        else:
+            client = httpx.Client(**client_kwargs)
 
-    # برای درخواست مستقیم یا پروکسی HTTP/HTTPS از urllib استاندارد استفاده می‌کنیم
+        with client:
+            if method.upper() == "POST":
+                resp = client.post(url, headers=req_headers, json=body_dict)
+            else:
+                resp = client.get(url, headers=req_headers)
+            try:
+                return resp.status_code, resp.json(), ""
+            except Exception:
+                return resp.status_code, {}, ""
+    except ImportError:
+        pass
+    except Exception as e:
+        logger.debug(f"httpx error for {url} (proxy={mask_proxy_url(proxy_url)}): {e}")
+        return 0, {}, str(e)
+
+    # فالبک به urllib استاندارد (در صورت نبود httpx)
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 
     handlers = [urllib.request.HTTPSHandler(context=ctx)]
     if proxy_url:
-        parsed_p = urllib.parse.urlparse(proxy_url)
-        scheme = parsed_p.scheme or "http"
-        host = parsed_p.hostname or ""
-        port = parsed_p.port or 8080
-        clean_proxy = f"{scheme}://{host}:{port}"
-        handlers.append(urllib.request.ProxyHandler({"http": clean_proxy, "https": clean_proxy}))
-        if parsed_p.username is not None:
-            raw_u = urllib.parse.unquote(parsed_p.username or "")
-            raw_pw = urllib.parse.unquote(parsed_p.password or "")
-            token = base64.b64encode(f"{raw_u}:{raw_pw}".encode("utf-8")).decode("ascii")
-            req_headers["Proxy-Authorization"] = f"Basic {token}"
+        # حفظ کامل user:pass در URL پروکسی برای ارسال صحیح Proxy-Authorization در تونل HTTPS CONNECT
+        handlers.append(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
 
+    data_bytes = json.dumps(body_dict).encode("utf-8") if body_dict is not None else None
     opener = urllib.request.build_opener(*handlers)
     req = urllib.request.Request(url, data=data_bytes, headers=req_headers, method=method)
 
@@ -634,7 +628,7 @@ def _http_json_request(
         except Exception:
             return he.code, {}, f"HTTP {he.code}"
     except Exception as e:
-        logger.debug(f"HTTP request error for {url} (proxy={mask_proxy_url(proxy_url)}): {e}")
+        logger.debug(f"urllib error for {url} (proxy={mask_proxy_url(proxy_url)}): {e}")
         return 0, {}, str(e)
 
 
@@ -935,6 +929,11 @@ def _sync_inspect_snapp_account(local_storage_str: str, proxy_cfg: dict = None) 
         result["status_code"] = "expired"
         result["status_text"] = f"🔴 توکن منقضی یا نامعتبر ({cfg_status})"
         return result
+    elif cfg_status == 0:
+        result["status_code"] = "network_error"
+        short_err = (cfg_err or "timeout")[:45]
+        result["status_text"] = f"⚠️ خطای شبکه/پروکسی ({short_err})"
+        return result
 
     # ۲. استعلام موجودی کیف پول
     bal_status, bal_json, _ = _do_req(
@@ -1153,19 +1152,23 @@ def resolve_records_by_queries(queries: list, all_records: list = None):
     return matched, not_found
 
 
-async def scan_records_rewards(records: list, progress_cb=None) -> list:
-    """اسکن همزمان با تنظیمات پروکسی و همزمانی ردیس + گزارش پیشرفت."""
+async def scan_records_rewards(records: list, progress_cb=None, cancel_event: asyncio.Event = None) -> list:
+    """اسکن همزمان قابل‌توقف با گزارش پیشرفت لحظه‌ای و مدیریت صحیح پروکسی."""
     db = get_redis()
     proxy_cfg = get_proxy_config()
-    concurrency = safe_int(proxy_cfg.get("concurrency"), 5)
+    concurrency = safe_int(proxy_cfg.get("concurrency"), 10)
     sem = asyncio.Semaphore(concurrency)
     total = len(records)
-    done_count = 0
-    done_lock = asyncio.Lock()
+    stats = {"done": 0, "valid": 0, "with_coupons": 0, "expired": 0, "net_err": 0}
+    stats_lock = asyncio.Lock()
+    results = []
 
     async def _worker(rec: dict):
-        nonlocal done_count
+        if cancel_event and cancel_event.is_set():
+            return None
         async with sem:
+            if cancel_event and cancel_event.is_set():
+                return None
             storage_str = rec.get("local_storage", "{}")
             rw = await inspect_snapp_account_rewards(storage_str, proxy_cfg=proxy_cfg)
             rec["rewards"] = rw
@@ -1177,19 +1180,45 @@ async def scan_records_rewards(records: list, progress_cb=None) -> list:
                     db.set(f"{REDIS_PREFIX}{lic_key}", json.dumps(rec, ensure_ascii=False))
                 except Exception as e:
                     logger.error(f"Error updating rewards in Redis for {lic_key}: {e}")
-            async with done_lock:
-                done_count += 1
-                cur = done_count
-            if progress_cb and (cur == total or cur == 1 or cur % max(1, total // 6) == 0):
+            async with stats_lock:
+                stats["done"] += 1
+                if rw.get("token_valid"):
+                    stats["valid"] += 1
+                if rw.get("total_vouchers", 0) > 0:
+                    stats["with_coupons"] += 1
+                if rw.get("status_code") == "expired":
+                    stats["expired"] += 1
+                if rw.get("status_code") == "network_error":
+                    stats["net_err"] += 1
+                cur = stats["done"]
+                snap = dict(stats)
+            if progress_cb:
                 try:
-                    await progress_cb(cur, total, rec)
+                    await progress_cb(cur, total, snap)
                 except Exception:
                     pass
             return rec
 
-    tasks = [_worker(r) for r in records]
-    results = await asyncio.gather(*tasks)
-    return sort_records_by_rewards(list(results))
+    tasks = [asyncio.create_task(_worker(r)) for r in records]
+    for fut in asyncio.as_completed(tasks):
+        try:
+            res = await fut
+            if res is not None:
+                results.append(res)
+        except Exception as e:
+            logger.debug(f"Scan worker error: {e}")
+        if cancel_event and cancel_event.is_set():
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+            break
+    return sort_records_by_rewards(results)
+
+
+def kb_scan_progress() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🛑 توقف اسکن و دریافت نتایج تا الان", callback_data="snapp_scan_stop")]
+    ])
 
 
 # ======================== ذخیره و بازیابی آخرین بررسی لیست/فایل ========================
@@ -1669,8 +1698,10 @@ def kb_proxy_menu(cfg: dict) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("⏱ تایم‌اوت -2s", callback_data="snapp_proxy_timeout_down"),
             InlineKeyboardButton("⏱ تایم‌اوت +2s", callback_data="snapp_proxy_timeout_up"),
-            InlineKeyboardButton("⚡ همزمانی -1", callback_data="snapp_proxy_conc_down"),
-            InlineKeyboardButton("⚡ همزمانی +1", callback_data="snapp_proxy_conc_up"),
+        ],
+        [
+            InlineKeyboardButton("⚡ همزمانی -2", callback_data="snapp_proxy_conc_down"),
+            InlineKeyboardButton("⚡ همزمانی +2", callback_data="snapp_proxy_conc_up"),
         ],
         [
             InlineKeyboardButton("🔙 بازگشت به پنل مدیریت", callback_data="snapp_home"),
@@ -1830,6 +1861,14 @@ async def send_output_file(message, records: list, action_key: str, scope: str =
 
 # ======================== اجرای بررسی دسته‌جمعی روی لیست/فایل ========================
 async def execute_batch_check(message, user_id: int, raw_text: str):
+    if user_id in ACTIVE_SCANS and not ACTIVE_SCANS[user_id]["task"].done():
+        await safe_reply_html(
+            message,
+            "⚠️ یک اسکن دیگر هم‌اکنون در حال اجراست. ابتدا آن را متوقف کنید.",
+            reply_markup=kb_scan_progress(),
+        )
+        return
+
     queries = extract_queries_from_input(raw_text)
     if not queries:
         await safe_reply_html(
@@ -1852,57 +1891,152 @@ async def execute_batch_check(message, user_id: int, raw_text: str):
 
     proxy_cfg = get_proxy_config()
     p_info = (
-        f"پروکسی فعال ({len(proxy_cfg.get('proxies', []))} مورد)"
-        if proxy_cfg.get("enabled") else "اتصال مستقیم"
+        f"پروکسی ({len(proxy_cfg.get('proxies', []))} مورد | همزمانی {proxy_cfg.get('concurrency', 10)} | تایم‌اوت {proxy_cfg.get('timeout', 10)}s)"
+        if proxy_cfg.get("enabled")
+        else f"اتصال مستقیم (همزمانی {proxy_cfg.get('concurrency', 10)})"
     )
     progress_msg = await safe_reply_html(
         message,
-        f"⏳ <b>در حال بررسی تخفیف‌های <code>{len(matched)}</code> اکانت...</b>\n"
-        f"🛡 مسیر اتصال: <b>{esc(p_info)}</b>\n"
-        f"❓ یافت‌نشده در دیتابیس: <code>{len(not_found)}</code>\n\n"
-        "لطفاً کمی صبر کنید...",
+        f"⏳ <b>بررسی تخفیف‌های <code>{len(matched)}</code> اکانت در پس‌زمینه آغاز شد...</b>\n"
+        f"🛡 مسیر: <b>{esc(p_info)}</b>\n"
+        f"❓ یافت‌نشده در دیتابیس: <code>{len(not_found)}</code>",
+        reply_markup=kb_scan_progress(),
     )
 
-    last_edit_ts = 0.0
+    cancel_event = asyncio.Event()
+    started_at = time.monotonic()
 
-    async def _progress(done, total, _rec):
-        nonlocal last_edit_ts
-        now = time.monotonic()
-        if done < total and now - last_edit_ts < 2.0:
-            return
-        last_edit_ts = now
-        pct = int((done / max(1, total)) * 100)
-        bar_len = 10
-        filled = int((pct / 100) * bar_len)
-        bar = "▓" * filled + "░" * (bar_len - filled)
+    async def _runner():
+        last_edit_ts = 0.0
+
+        async def _progress(done, total, snap):
+            nonlocal last_edit_ts
+            now = time.monotonic()
+            if done < total and done != 1 and now - last_edit_ts < 3.0:
+                return
+            last_edit_ts = now
+            pct = int((done / max(1, total)) * 100)
+            filled = int((pct / 100) * 10)
+            bar = "▓" * filled + "░" * (10 - filled)
+            elapsed = max(1, int(now - started_at))
+            speed = int((done / elapsed) * 60)
+            try:
+                await progress_msg.edit_text(
+                    f"⏳ <b>در حال بررسی لیست ارسالی...</b>\n\n"
+                    f"📊 پیشرفت: <code>{done}/{total}</code> ({pct}%) — ⏱ {elapsed}s\n"
+                    f"<code>[{bar}]</code> ({speed} اکانت/دقیقه)\n"
+                    f"🟢 معتبر: <code>{snap['valid']}</code> | 🎫 کوپن‌دار: <code>{snap['with_coupons']}</code> | "
+                    f"🔴 منقضی: <code>{snap['expired']}</code> | ⚠️ خطا: <code>{snap['net_err']}</code>\n"
+                    f"🛡 مسیر: <b>{esc(p_info)}</b>",
+                    reply_markup=kb_scan_progress(),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+
         try:
-            await progress_msg.edit_text(
-                f"⏳ <b>در حال بررسی تخفیف‌های لیست ارسالی...</b>\n\n"
-                f"📊 پیشرفت: <code>{done}/{total}</code> ({pct}%)\n"
-                f"<code>[{bar}]</code>\n"
-                f"🛡 مسیر اتصال: <b>{esc(p_info)}</b>",
-                parse_mode="HTML",
-            )
-        except Exception:
-            pass
+            updated = await scan_records_rewards(matched, progress_cb=_progress, cancel_event=cancel_event)
+            save_last_batch(user_id, [r.get("license_key") for r in updated if r.get("license_key")], not_found)
+            title = "نتیجه بررسی (متوقف‌شده توسط کاربر)" if cancel_event.is_set() else "نتیجه بررسی لیست / فایل لایسنس‌ها"
+            summary_html = build_summary_html(updated, heading=title, not_found=not_found) + "\n\n⬇️ <b>حالت خروجی دلخواه را انتخاب کنید:</b>"
+            try:
+                await progress_msg.edit_text(
+                    truncate_tg(summary_html),
+                    reply_markup=kb_rewards_submenu(scope="batch"),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                await safe_reply_html(message, summary_html, reply_markup=kb_rewards_submenu(scope="batch"))
+        finally:
+            ACTIVE_SCANS.pop(user_id, None)
 
-    updated = await scan_records_rewards(matched, progress_cb=_progress)
-    save_last_batch(user_id, [r.get("license_key") for r in updated if r.get("license_key")], not_found)
+    task = asyncio.create_task(_runner())
+    ACTIVE_SCANS[user_id] = {"cancel": cancel_event, "task": task, "started_at": started_at}
 
-    summary_html = build_summary_html(
-        updated,
-        heading="نتیجه بررسی لیست / فایل لایسنس‌ها",
-        not_found=not_found,
-    ) + "\n\n⬇️ <b>حالت خروجی دلخواه خود را از دکمه‌های زیر انتخاب کنید:</b>"
 
-    try:
-        await progress_msg.edit_text(
-            truncate_tg(summary_html),
-            reply_markup=kb_rewards_submenu(scope="batch"),
-            parse_mode="HTML",
+async def start_background_db_scan(message, user_id: int, records: list):
+    if user_id in ACTIVE_SCANS and not ACTIVE_SCANS[user_id]["task"].done():
+        await safe_reply_html(
+            message,
+            "⚠️ یک اسکن هم‌اکنون در حال اجراست. برای لغو آن دکمه زیر را بزنید یا <code>/stop_scan</code> بفرستید.",
+            reply_markup=kb_scan_progress(),
         )
-    except Exception:
-        await safe_reply_html(message, summary_html, reply_markup=kb_rewards_submenu(scope="batch"))
+        return
+
+    proxy_cfg = get_proxy_config()
+    p_info = (
+        f"پروکسی ({len(proxy_cfg.get('proxies', []))} مورد | همزمانی {proxy_cfg.get('concurrency', 10)} | تایم‌اوت {proxy_cfg.get('timeout', 10)}s)"
+        if proxy_cfg.get("enabled")
+        else f"اتصال مستقیم (همزمانی {proxy_cfg.get('concurrency', 10)})"
+    )
+    progress_msg = await safe_reply_html(
+        message,
+        f"⏳ <b>اسکن آنلاین <code>{len(records)}</code> اکانت در پس‌زمینه آغاز شد...</b>\n"
+        f"🛡 مسیر: <b>{esc(p_info)}</b>\n\n"
+        "💡 در حین اسکن، بقیه دکمه‌ها و دستورات ربات همچنان آزاد هستند.",
+        reply_markup=kb_scan_progress(),
+    )
+
+    cancel_event = asyncio.Event()
+    started_at = time.monotonic()
+
+    async def _runner():
+        last_edit_ts = 0.0
+
+        async def _progress(done, total, snap):
+            nonlocal last_edit_ts
+            now = time.monotonic()
+            if done < total and done != 1 and now - last_edit_ts < 3.0:
+                return
+            last_edit_ts = now
+            pct = int((done / max(1, total)) * 100)
+            filled = int((pct / 100) * 10)
+            bar = "▓" * filled + "░" * (10 - filled)
+            elapsed = max(1, int(now - started_at))
+            speed = int((done / elapsed) * 60)
+            try:
+                await progress_msg.edit_text(
+                    f"⏳ <b>اسکن آنلاین دیتابیس در حال انجام است...</b>\n\n"
+                    f"📊 پیشرفت: <code>{done}/{total}</code> ({pct}%) — ⏱ {elapsed}s\n"
+                    f"<code>[{bar}]</code> ({speed} اکانت/دقیقه)\n"
+                    f"🟢 معتبر: <code>{snap['valid']}</code> | 🎫 کوپن‌دار: <code>{snap['with_coupons']}</code> | "
+                    f"🔴 منقضی: <code>{snap['expired']}</code> | ⚠️ خطا: <code>{snap['net_err']}</code>\n"
+                    f"🛡 مسیر: <b>{esc(p_info)}</b>",
+                    reply_markup=kb_scan_progress(),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+
+        try:
+            updated = await scan_records_rewards(records, progress_cb=_progress, cancel_event=cancel_event)
+            title = "نتیجه اسکن دیتابیس (متوقف‌شده توسط کاربر)" if cancel_event.is_set() else "نتیجه اسکن کامل دیتابیس اسنپ"
+            summary = build_summary_html(updated, title) + "\n\n⬇️ <b>حالت خروجی مورد نظر را انتخاب کنید:</b>"
+            try:
+                await progress_msg.edit_text(
+                    truncate_tg(summary),
+                    reply_markup=kb_rewards_submenu(scope="db"),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                await safe_reply_html(message, summary, reply_markup=kb_rewards_submenu(scope="db"))
+        finally:
+            ACTIVE_SCANS.pop(user_id, None)
+
+    task = asyncio.create_task(_runner())
+    ACTIVE_SCANS[user_id] = {"cancel": cancel_event, "task": task, "started_at": started_at}
+
+
+async def stop_scan_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_message or not update.effective_user or not is_admin(update.effective_user.id):
+        return
+    uid = update.effective_user.id
+    active = ACTIVE_SCANS.get(uid)
+    if active and not active["task"].done():
+        active["cancel"].set()
+        await safe_reply_html(update.effective_message, "🛑 دستور توقف اسکن ارسال شد؛ تا چند لحظه دیگر نتایج تا اینجا نمایش داده می‌شود...")
+    else:
+        await safe_reply_html(update.effective_message, "ℹ️ در حال حاضر هیچ اسکنی در حال اجرا نیست.")
 
 
 # ======================== هندلرهای دستورات تلگرام ========================
@@ -2156,17 +2290,7 @@ async def check_all_rewards_cmd(update: Update, context: ContextTypes.DEFAULT_TY
     if not records:
         await safe_reply_html(update.effective_message, "⚠️ دیتابیس خالی است!")
         return
-
-    wait_msg = await safe_reply_html(
-        update.effective_message,
-        f"⏳ در حال اسکن آنلاین <code>{len(records)}</code> اکانت در دیتابیس...",
-    )
-    updated_records = await scan_records_rewards(records)
-    summary = build_summary_html(updated_records, "نتیجه اسکن کامل دیتابیس اسنپ")
-    try:
-        await wait_msg.edit_text(truncate_tg(summary), reply_markup=kb_rewards_submenu(scope="db"), parse_mode="HTML")
-    except Exception:
-        await safe_reply_html(update.effective_message, summary, reply_markup=kb_rewards_submenu(scope="db"))
+    await start_background_db_scan(update.effective_message, update.effective_user.id, records)
 
 
 async def get_license_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2358,6 +2482,15 @@ async def snapp_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = query.from_user.id
     now_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
 
+    if data_cb == "snapp_scan_stop":
+        active = ACTIVE_SCANS.get(uid)
+        if active and not active["task"].done():
+            active["cancel"].set()
+            await query.answer("🛑 در حال توقف اسکن...", show_alert=False)
+        else:
+            await query.answer("هیچ اسکنی در حال اجرا نیست.", show_alert=True)
+        return
+
     if data_cb == "snapp_cancel_input":
         context.user_data.pop("awaiting_input", None)
         await query.answer("لغو شد.")
@@ -2440,7 +2573,7 @@ async def snapp_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data_cb in ("snapp_proxy_timeout_up", "snapp_proxy_timeout_down"):
         cfg = get_proxy_config()
         delta = 2 if data_cb.endswith("_up") else -2
-        cfg["timeout"] = max(4, min(60, safe_int(cfg.get("timeout"), 12) + delta))
+        cfg["timeout"] = max(3, min(60, safe_int(cfg.get("timeout"), 10) + delta))
         save_proxy_config(cfg)
         await query.answer(f"تایم‌اوت: {cfg['timeout']} ثانیه")
         await safe_edit_html(query, get_proxy_menu_text(cfg), reply_markup=kb_proxy_menu(cfg))
@@ -2448,8 +2581,8 @@ async def snapp_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data_cb in ("snapp_proxy_conc_up", "snapp_proxy_conc_down"):
         cfg = get_proxy_config()
-        delta = 1 if data_cb.endswith("_up") else -1
-        cfg["concurrency"] = max(1, min(20, safe_int(cfg.get("concurrency"), 5) + delta))
+        delta = 2 if data_cb.endswith("_up") else -2
+        cfg["concurrency"] = max(1, min(30, safe_int(cfg.get("concurrency"), 10) + delta))
         save_proxy_config(cfg)
         await query.answer(f"همزمانی: {cfg['concurrency']}")
         await safe_edit_html(query, get_proxy_menu_text(cfg), reply_markup=kb_proxy_menu(cfg))
@@ -2505,10 +2638,10 @@ async def snapp_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         action_key = data_cb.replace("snapp_out_db_", "", 1)
         if not any(r.get("rewards") for r in records):
-            await query.answer("⏳ ابتدا اسکن آنلاین انجام می‌شود...")
-            records = await scan_records_rewards(records)
-        else:
-            await query.answer("⏳ در حال آماده‌سازی خروجی...")
+            await query.answer("⏳ ابتدا اسکن آنلاین در پس‌زمینه شروع می‌شود...")
+            await start_background_db_scan(query.message, uid, records)
+            return
+        await query.answer("⏳ در حال آماده‌سازی خروجی...")
         await send_output_file(query.message, records, action_key, scope="db")
         return
 
@@ -2522,36 +2655,8 @@ async def snapp_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not records:
             await query.answer("⚠️ دیتابیس خالی است!", show_alert=True)
             return
-
-        await query.answer("⏳ اسکن آنلاین آغاز شد...")
-        proxy_cfg = get_proxy_config()
-        p_info = f"پروکسی ({len(proxy_cfg.get('proxies', []))} مورد)" if proxy_cfg.get("enabled") else "اتصال مستقیم"
-        await safe_edit_html(
-            query,
-            f"⏳ <b>در حال استعلام آنلاین <code>{len(records)}</code> اکانت از سرورهای اسنپ...</b>\n"
-            f"🛡 مسیر اتصال: <b>{esc(p_info)}</b>\n\n"
-            "لطفاً چند لحظه صبر کنید...",
-        )
-
-        last_edit_ts = 0.0
-
-        async def _db_prog(done, total, _rec):
-            nonlocal last_edit_ts
-            now = time.monotonic()
-            if done < total and now - last_edit_ts < 2.2:
-                return
-            last_edit_ts = now
-            pct = int((done / max(1, total)) * 100)
-            await safe_edit_html(
-                query,
-                f"⏳ <b>اسکن آنلاین دیتابیس در حال انجام است...</b>\n\n"
-                f"📊 پیشرفت: <code>{done}/{total}</code> ({pct}%)\n"
-                f"🛡 مسیر اتصال: <b>{esc(p_info)}</b>",
-            )
-
-        updated_records = await scan_records_rewards(records, progress_cb=_db_prog)
-        summary = build_summary_html(updated_records, "نتیجه اسکن کامل دیتابیس اسنپ") + "\n\n⬇️ <b>حالت خروجی مورد نظر را انتخاب کنید:</b>"
-        await safe_edit_html(query, summary, reply_markup=kb_rewards_submenu(scope="db"))
+        await query.answer("⏳ اسکن آنلاین در پس‌زمینه آغاز شد...")
+        await start_background_db_scan(query.message, uid, records)
         return
 
     if data_cb == "snapp_stats":
@@ -2795,7 +2900,7 @@ async def lifespan(app_instance: FastAPI):
 
     if TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_TOKEN != "توکن_ربات_اسنپ_را_اینجا_بگذارید":
         try:
-            tg_application = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+            tg_application = Application.builder().token(TELEGRAM_BOT_TOKEN).concurrent_updates(True).build()
             tg_application.add_handler(CommandHandler("start", start_snapp_bot))
             tg_application.add_handler(CommandHandler("admin", start_snapp_bot))
             tg_application.add_handler(CommandHandler("proxy", proxy_cmd))
@@ -2807,6 +2912,7 @@ async def lifespan(app_instance: FastAPI):
             tg_application.add_handler(CommandHandler("block_user", block_user_cmd))
             tg_application.add_handler(CommandHandler("check", check_rewards_cmd))
             tg_application.add_handler(CommandHandler("check_all", check_all_rewards_cmd))
+            tg_application.add_handler(CommandHandler("stop_scan", stop_scan_cmd))
             tg_application.add_handler(CommandHandler("get", get_license_cmd))
             tg_application.add_handler(CommandHandler("delete", delete_snapp_license))
             tg_application.add_handler(CallbackQueryHandler(snapp_callbacks, pattern="^snapp_"))
